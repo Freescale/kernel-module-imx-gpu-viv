@@ -2262,7 +2262,11 @@ gckOS_MapPhysical(IN gckOS          Os,
             page = pfn_to_page(pfn);
 
             for (i = 0; i < numPages; i++)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 17, 0)
                 pages[i] = nth_page(page, i);
+#else
+                pages[i] = page + i;
+#endif
 
 #if gcdENABLE_BUFFERABLE_VIDEO_MEMORY
             pgprot = pgprot_writecombine(PAGE_KERNEL);
@@ -5530,7 +5534,18 @@ gckOS_Signal(IN gckOS Os, IN gctSIGNAL Signal, IN gctBOOL State)
 #ifndef CONFIG_SYNC_FILE
         timeline      = signal->timeline;
 #    else
-        fence         = signal->fence;
+        /*
+         * signal->fence is a weak link (see viv_fence_create). Take a
+         * temporary reference only if the fence is still alive; if its
+         * refcount already dropped to zero, viv_fence_release() is about
+         * to unlink it (it needs signal->lock, which we hold), so the
+         * memory is still valid for this check.
+         */
+        fence = signal->fence;
+
+        if (fence && !kref_get_unless_zero(&fence->refcount))
+            fence = NULL;
+
         signal->fence = NULL;
 #    endif
 #endif
@@ -6685,6 +6700,20 @@ gckOS_CreateNativeFence(IN gckOS     Os,
     /* Create sync_file. */
     sync = sync_file_create(fence);
 
+    if (sync) {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 9, 68)
+        /*
+         * sync_file_create() took its own reference on the fence. The
+         * signal only keeps a weak link, so drop the creation reference
+         * here. The fence is now owned by the sync_file only and is freed
+         * when the last fd referencing it is closed.
+         */
+        dma_fence_put(fence);
+#endif
+        /* Ownership moved to sync_file, do not put again on error. */
+        fence = NULL;
+    }
+
     if (!sync)
         gcmkONERROR(gcvSTATUS_OUT_OF_MEMORY);
 
@@ -6703,12 +6732,11 @@ OnError:
     if (sync)
         fput(sync->file);
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 9, 68)
+    /* Only reached with a non-NULL fence if sync_file_create() failed. */
     if (fence)
         dma_fence_put(fence);
-#        endif
 
-    if (fd > 0)
+    if (fd >= 0)
         put_unused_fd(fd);
 
     *FenceFD = -1;
