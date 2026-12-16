@@ -978,6 +978,8 @@ OnError:
     if (device) {
         gcmkVERIFY_OK(gckGALDEVICE_Stop(device));
         gcmkVERIFY_OK(gckGALDEVICE_Destroy(device));
+        galDevice = gcvNULL;
+        device = gcvNULL;
     }
 
     gcmkFOOTER();
@@ -1001,6 +1003,7 @@ static void drv_exit(void)
 
     gcmkVERIFY_OK(gckGALDEVICE_Stop(galDevice));
     gcmkVERIFY_OK(gckGALDEVICE_Destroy(galDevice));
+    galDevice = gcvNULL;
 
     gcmkFOOTER_NO();
 }
@@ -1011,7 +1014,7 @@ static int viv_dev_probe(struct platform_device *pdev)
 static int __devinit viv_dev_probe(struct platform_device *pdev)
 #endif
 {
-    int  ret = -ENODEV;
+    int  ret = -EPROBE_DEFER;
     bool getPowerFlag = gcvFALSE;
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 24)
     static u64 dma_mask = DMA_BIT_MASK(40);
